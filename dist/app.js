@@ -15,6 +15,7 @@ const categories = {
 };
 const letters = ["أ", "ب", "ج"];
 const lengths = [10, 20, 30, "all"];
+const mockExam = { label: "امتحان تجريبي", total: 30, passMark: 24 };
 const storageKey = "darb-driving-quiz-v1";
 const bankPageSize = 18;
 const bankFilter = { category: "all", query: "", page: 0 };
@@ -43,11 +44,15 @@ function validSession(session) {
 }
 
 function loadState() {
-  const blank = { session: null, history: [], preferences: { category: "all", length: 10 } };
+  const blank = { session: null, exam: null, history: [], preferences: { category: "all", length: 10 } };
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
     if (!saved) return blank;
     if (validSession(saved.session)) blank.session = saved.session;
+    if (validSession(saved.exam) && saved.exam.category === "exam" &&
+        saved.exam.ids.length === mockExam.total && saved.exam.answers.length === saved.exam.index) {
+      blank.exam = saved.exam;
+    }
     if (Array.isArray(saved.history)) {
       blank.history = saved.history.filter((record) => record && typeof record.key === "string" &&
         Number.isFinite(record.finished) && Math.abs(record.finished) <= 8.64e15 && Array.isArray(record.answers) &&
@@ -81,6 +86,9 @@ function render(shouldFocus = true) {
   let active = route;
   if (route === "quiz" && state.session) {
     renderQuiz();
+    active = "home";
+  } else if (route === "exam" && state.exam) {
+    renderQuiz(true);
     active = "home";
   } else if (route === "bank") {
     renderBank();
@@ -151,6 +159,14 @@ function renderHome() {
       heading.scrollIntoView({ block: "start" });
     });
   }
+  const examAction = app.querySelector("#exam-action");
+  examAction.addEventListener("click", startMockExam);
+  const resumeExam = app.querySelector("#resume-exam");
+  if (state.exam) {
+    examAction.textContent = "امتحان تجريبي جديد";
+    resumeExam.hidden = false;
+    resumeExam.addEventListener("click", () => navigate("exam"));
+  }
   form.addEventListener("change", () => {
     const data = new FormData(form);
     settings.category = data.get("category");
@@ -175,7 +191,7 @@ function shuffled(items) {
 }
 
 function startQuiz(questions, category) {
-  state.session = {
+  const session = {
     key: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     category,
     ids: questions.map((question) => question.id),
@@ -183,8 +199,15 @@ function startQuiz(questions, category) {
     answers: [],
     selected: null,
   };
+  const isExam = category === "exam";
+  if (isExam) state.exam = session;
+  else state.session = session;
   saveState();
-  navigate("quiz");
+  navigate(isExam ? "exam" : "quiz");
+}
+
+function startMockExam() {
+  startQuiz(shuffled(questionBank).slice(0, mockExam.total), "exam");
 }
 
 function signImage(question, isLazy = false) {
@@ -199,11 +222,11 @@ function isCorrect(answer) {
   return questionsById.get(answer.id).correct === answer.guess;
 }
 
-function renderQuiz() {
-  const session = state.session;
+function renderQuiz(isExam = false) {
+  const session = isExam ? state.exam : state.session;
   const id = session.ids[session.index];
   const question = questionsById.get(id);
-  const mark = session.answers[session.index];
+  const mark = isExam ? undefined : session.answers[session.index];
   const lastQuestion = session.index === session.ids.length - 1;
   const choices = question.choices.map((text, choice) => {
     const correct = mark && choice === question.correct;
@@ -222,6 +245,9 @@ function renderQuiz() {
   const feedback = !mark ? "" : isCorrect(mark)
     ? "<strong>إجابة صحيحة.</strong>"
     : `<strong>إجابة غير صحيحة.</strong> الإجابة الصحيحة هي: ${escapeText(question.choices[question.correct])}`;
+  const continueLabel = isExam || mark
+    ? (lastQuestion ? "عرض النتيجة" : "السؤال التالي")
+    : "تأكيد الإجابة";
   app.innerHTML = `
     <section class="screen">
       <div class="quiz-toolbar">
@@ -230,15 +256,15 @@ function renderQuiz() {
       </div>
       <progress class="meter" aria-label="الأسئلة المجاب عنها" value="${session.answers.length}" max="${total}"></progress>
       <div class="panel quiz-panel">
-        <span class="category-tag">${categories[question.image ? "signs" : "rules"].label}</span>
+        <span class="category-tag">${isExam ? mockExam.label : categories[question.image ? "signs" : "rules"].label}</span>
         <h1 id="question-prompt">${escapeText(question.prompt)}</h1>
         ${signImage(question)}
         <div class="answer-list" role="group" aria-labelledby="question-prompt">${choices}</div>
         <div class="quiz-bottom">
-          <p class="feedback ${mark && !isCorrect(mark) ? "wrong" : ""}" tabindex="-1">${feedback}</p>
+          ${isExam ? "" : `<p class="feedback ${mark && !isCorrect(mark) ? "wrong" : ""}" tabindex="-1">${feedback}</p>`}
           <button class="button button-primary" type="button" id="quiz-continue"
             ${!mark && session.selected === null ? "disabled" : ""}>
-            ${mark ? (lastQuestion ? "عرض النتيجة" : "السؤال التالي") : "تأكيد الإجابة"}
+            ${continueLabel}
           </button>
         </div>
       </div>
@@ -258,16 +284,20 @@ function renderQuiz() {
     if (!mark) {
       if (session.selected === null) return;
       session.answers.push({ id, guess: session.selected });
-      saveState();
-      renderQuiz();
-      app.querySelector(".feedback").focus();
-    } else if (lastQuestion) {
+      if (!isExam) {
+        saveState();
+        renderQuiz();
+        app.querySelector(".feedback").focus();
+        return;
+      }
+    }
+    if (lastQuestion) {
       finishQuiz(session);
     } else {
       session.index++;
       session.selected = null;
       saveState();
-      renderQuiz();
+      renderQuiz(isExam);
       window.scrollTo(0, 0);
       focusHeading();
     }
@@ -277,7 +307,8 @@ function renderQuiz() {
 function finishQuiz(session) {
   const record = { key: session.key, category: session.category, answers: session.answers, finished: Date.now() };
   state.history.unshift(record);
-  state.session = null;
+  if (session.category === "exam") state.exam = null;
+  else state.session = null;
   saveState();
   navigate(`results/${record.key}`);
 }
@@ -286,6 +317,8 @@ function renderResults(record) {
   const correct = record.answers.filter(isCorrect).length;
   const incorrect = record.answers.filter((answer) => !isCorrect(answer));
   const total = record.answers.length;
+  const isExam = record.category === "exam";
+  const passed = correct >= mockExam.passMark;
   const review = incorrect.map((answer) => {
     const question = questionsById.get(answer.id);
     return `<details class="review-record">
@@ -300,8 +333,12 @@ function renderResults(record) {
   app.innerHTML = `
     <section class="screen">
       <div class="panel results">
-        <h1>نتيجة الاختبار</h1>
+        <h1>${isExam ? "نتيجة الامتحان التجريبي" : "نتيجة الاختبار"}</h1>
         <p>أجبت بشكل صحيح عن ${number(correct)} من ${number(total)} سؤالًا.</p>
+        ${isExam ? `<div class="exam-outcome ${passed ? "exam-passed" : "exam-failed"}">
+          <strong>${passed ? "ناجح" : "راسب"}</strong>
+          <p>الحد الأدنى للنجاح ${number(mockExam.passMark)} من ${number(mockExam.total)}.</p>
+        </div>` : ""}
         <div class="stats-grid">
           <div class="stat"><b>${number(Math.round(correct / total * 100))}٪</b><span>النتيجة</span></div>
           <div class="stat"><b>${number(correct)}</b><span>إجابات صحيحة</span></div>
@@ -309,11 +346,13 @@ function renderResults(record) {
         </div>
         <div class="actions">
           <a class="button button-primary" href="#home">العودة إلى التدريب</a>
+          ${isExam ? '<button class="button button-secondary" id="new-exam" type="button">امتحان تجريبي جديد</button>' : ""}
           ${incorrect.length ? '<button class="button button-secondary" id="retry-missed" type="button">أعد الأسئلة الخاطئة</button>' : ""}
         </div>
       </div>
       ${incorrect.length ? `<section class="review"><h2>راجع إجاباتك الخاطئة</h2><div class="record-list">${review}</div></section>` : ""}
     </section>`;
+  app.querySelector("#new-exam")?.addEventListener("click", startMockExam);
   app.querySelector("#retry-missed")?.addEventListener("click", () => {
     startQuiz(shuffled(incorrect.map((answer) => questionsById.get(answer.id))), "review");
   });
@@ -322,7 +361,7 @@ function renderResults(record) {
 function renderHistory() {
   const entries = state.history.map((record) => {
     const date = new Date(record.finished);
-    const label = categories[record.category]?.label ?? "مراجعة الأخطاء";
+    const label = record.category === "exam" ? mockExam.label : categories[record.category]?.label ?? "مراجعة الأخطاء";
     return `<article class="record">
       <div>
         <strong>${label} · ${number(record.answers.filter(isCorrect).length)} من ${number(record.answers.length)}</strong>
