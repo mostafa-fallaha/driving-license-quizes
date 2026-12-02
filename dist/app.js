@@ -1,0 +1,430 @@
+"use strict";
+
+const app = document.querySelector("#app");
+const numberFormat = new Intl.NumberFormat("ar-LB-u-nu-arab");
+const dateFormat = new Intl.DateTimeFormat("ar-LB-u-nu-arab", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const number = (value) => numberFormat.format(value);
+const questionsById = new Map(questionBank.map((question) => [question.id, question]));
+const categories = {
+  all: { label: "كل المواضيع", questions: questionBank },
+  rules: { label: "قواعد السير", questions: questionBank.filter((question) => !question.image) },
+  signs: { label: "إشارات السير", questions: questionBank.filter((question) => question.image) },
+};
+const letters = ["أ", "ب", "ج"];
+const lengths = [10, 20, 30, "all"];
+const storageKey = "darb-driving-quiz-v1";
+const bankPageSize = 18;
+const bankFilter = { category: "all", query: "", page: 0 };
+const state = loadState();
+
+function escapeText(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character]);
+}
+
+function validAnswer(answer) {
+  return answer && questionsById.has(answer.id) && [0, 1, 2].includes(answer.guess);
+}
+
+function validSession(session) {
+  if (!session || typeof session.key !== "string" || !Array.isArray(session.ids) ||
+      !session.ids.length || !session.ids.every((id) => questionsById.has(id)) ||
+      !Array.isArray(session.answers) || !session.answers.every(validAnswer) ||
+      !Number.isInteger(session.index) || session.index < 0 || session.index >= session.ids.length) {
+    return false;
+  }
+  return [session.index, session.index + 1].includes(session.answers.length) &&
+    session.answers.every((answer, index) => answer.id === session.ids[index]) &&
+    [null, 0, 1, 2].includes(session.selected);
+}
+
+function loadState() {
+  const blank = { session: null, history: [], preferences: { category: "all", length: 10 } };
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (!saved) return blank;
+    if (validSession(saved.session)) blank.session = saved.session;
+    if (Array.isArray(saved.history)) {
+      blank.history = saved.history.filter((record) => record && typeof record.key === "string" &&
+        Number.isFinite(record.finished) && Math.abs(record.finished) <= 8.64e15 && Array.isArray(record.answers) &&
+        record.answers.length && record.answers.every(validAnswer));
+    }
+    if (Object.hasOwn(categories, saved.preferences?.category)) {
+      blank.preferences.category = saved.preferences.category;
+    }
+    if (lengths.includes(saved.preferences?.length)) blank.preferences.length = saved.preferences.length;
+  } catch {
+    return blank;
+  }
+  return blank;
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(state));
+  } catch {
+    // Keep the current quiz usable when browser storage is unavailable or full.
+  }
+}
+
+function navigate(route) {
+  if (location.hash === "#" + route) render();
+  else location.hash = route;
+}
+
+function render(shouldFocus = true) {
+  const [route, id] = location.hash.slice(1).split("/");
+  let active = route;
+  if (route === "quiz" && state.session) {
+    renderQuiz();
+    active = "home";
+  } else if (route === "bank") {
+    renderBank();
+  } else if (route === "history") {
+    renderHistory();
+  } else if (route === "results" && state.history.some((record) => record.key === id)) {
+    renderResults(state.history.find((record) => record.key === id));
+    active = "history";
+  } else {
+    renderHome();
+    active = "home";
+  }
+
+  for (const link of document.querySelectorAll("[data-nav]")) {
+    if (link.dataset.nav === active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (shouldFocus) {
+    window.scrollTo(0, 0);
+    focusHeading();
+  }
+}
+
+function focusHeading() {
+  const heading = app.querySelector("h1");
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
+function radioOption(name, value, label, selected) {
+  return `<label>
+    <input class="choice-input" type="radio" name="${name}" value="${value}" ${selected ? "checked" : ""}>
+    <span class="choice-display">${label}</span>
+  </label>`;
+}
+
+function renderHome() {
+  app.replaceChildren(document.querySelector("#home-view").content.cloneNode(true));
+  const settings = state.preferences;
+  const form = app.querySelector("#quiz-setup");
+  app.querySelector("#bank-size").textContent = number(questionBank.length);
+  app.querySelector("#setup-categories").innerHTML = Object.entries(categories).map(([key, category]) =>
+    radioOption("category", key, `<b>${category.label}</b><small>${number(category.questions.length)} سؤالًا</small>`, key === settings.category),
+  ).join("");
+  app.querySelector("#setup-lengths").innerHTML = lengths.map((length) =>
+    radioOption("length", length, length === "all" ? "كل الأسئلة" : number(length), length === settings.length),
+  ).join("");
+
+  const mastered = new Set(state.history.flatMap((record) => record.answers.filter(isCorrect).map((answer) => answer.id)));
+  const meter = app.querySelector("#home-meter");
+  meter.max = questionBank.length;
+  meter.value = mastered.size;
+  app.querySelector("#mastered-count").textContent = number(mastered.size);
+  app.querySelector("#progress-total").textContent = `من ${number(questionBank.length)} سؤالًا`;
+  app.querySelector("#attempt-count").textContent = `المحاولات المكتملة: ${number(state.history.length)}`;
+
+  const heroAction = app.querySelector("#hero-action");
+  const resume = app.querySelector("#resume-button");
+  if (state.session) {
+    heroAction.textContent = "تابع الاختبار";
+    heroAction.addEventListener("click", () => navigate("quiz"));
+    resume.hidden = false;
+    resume.addEventListener("click", () => navigate("quiz"));
+  } else {
+    heroAction.addEventListener("click", () => {
+      const heading = app.querySelector("#setup-title");
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start" });
+    });
+  }
+  form.addEventListener("change", () => {
+    const data = new FormData(form);
+    settings.category = data.get("category");
+    settings.length = data.get("length") === "all" ? "all" : Number(data.get("length"));
+    saveState();
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const pool = categories[settings.category].questions;
+    const questions = shuffled(pool);
+    startQuiz(settings.length === "all" ? questions : questions.slice(0, settings.length), settings.category);
+  });
+}
+
+function shuffled(items) {
+  const copy = [...items];
+  for (let index = copy.length - 1; index > 0; index--) {
+    const slot = Math.floor(Math.random() * (index + 1));
+    [copy[index], copy[slot]] = [copy[slot], copy[index]];
+  }
+  return copy;
+}
+
+function startQuiz(questions, category) {
+  state.session = {
+    key: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    category,
+    ids: questions.map((question) => question.id),
+    index: 0,
+    answers: [],
+    selected: null,
+  };
+  saveState();
+  navigate("quiz");
+}
+
+function signImage(question, isLazy = false) {
+  if (!question.image) return "";
+  return `<figure class="sign-frame">
+    <img src="assets/signs/${question.id}.jpg" alt="صورة إشارة السير الخاصة بالسؤال ${number(question.id)}"
+      width="573" height="573" ${isLazy ? 'loading="lazy"' : ""} decoding="async">
+  </figure>`;
+}
+
+function isCorrect(answer) {
+  return questionsById.get(answer.id).correct === answer.guess;
+}
+
+function renderQuiz() {
+  const session = state.session;
+  const id = session.ids[session.index];
+  const question = questionsById.get(id);
+  const mark = session.answers[session.index];
+  const lastQuestion = session.index === session.ids.length - 1;
+  const choices = question.choices.map((text, choice) => {
+    const correct = mark && choice === question.correct;
+    const wrong = mark && choice === mark.guess && !correct;
+    const status = correct ? "✓" : wrong ? "✕" : "";
+    const selected = (mark?.guess ?? session.selected) === choice;
+    return `<button class="answer ${correct ? "is-correct" : wrong ? "is-incorrect" : ""}" type="button"
+      data-choice="${choice}" aria-pressed="${selected}" ${mark ? "disabled" : ""}>
+      <span class="answer-letter" aria-hidden="true">${letters[choice]}</span>
+      <span>${escapeText(text)}</span>
+      ${status ? `<span class="answer-state" aria-hidden="true">${status}</span>` : ""}
+    </button>`;
+  }).join("");
+  const position = session.index + 1;
+  const total = session.ids.length;
+  const feedback = !mark ? "" : isCorrect(mark)
+    ? "<strong>إجابة صحيحة.</strong>"
+    : `<strong>إجابة غير صحيحة.</strong> الإجابة الصحيحة هي: ${escapeText(question.choices[question.correct])}`;
+  app.innerHTML = `
+    <section class="screen">
+      <div class="quiz-toolbar">
+        <strong>السؤال ${number(position)} من ${number(total)}</strong>
+        <a class="text-button" href="#home">حفظ وخروج</a>
+      </div>
+      <progress class="meter" aria-label="الأسئلة المجاب عنها" value="${session.answers.length}" max="${total}"></progress>
+      <div class="panel quiz-panel">
+        <span class="category-tag">${categories[question.image ? "signs" : "rules"].label}</span>
+        <h1 id="question-prompt">${escapeText(question.prompt)}</h1>
+        ${signImage(question)}
+        <div class="answer-list" role="group" aria-labelledby="question-prompt">${choices}</div>
+        <div class="quiz-bottom">
+          <p class="feedback ${mark && !isCorrect(mark) ? "wrong" : ""}" tabindex="-1">${feedback}</p>
+          <button class="button button-primary" type="button" id="quiz-continue"
+            ${!mark && session.selected === null ? "disabled" : ""}>
+            ${mark ? (lastQuestion ? "عرض النتيجة" : "السؤال التالي") : "تأكيد الإجابة"}
+          </button>
+        </div>
+      </div>
+    </section>`;
+
+  const continueButton = app.querySelector("#quiz-continue");
+  const answers = app.querySelectorAll(".answer");
+  for (const control of answers) {
+    control.addEventListener("click", () => {
+      session.selected = Number(control.dataset.choice);
+      for (const option of answers) option.setAttribute("aria-pressed", String(option === control));
+      continueButton.disabled = false;
+      saveState();
+    });
+  }
+  continueButton.addEventListener("click", () => {
+    if (!mark) {
+      if (session.selected === null) return;
+      session.answers.push({ id, guess: session.selected });
+      saveState();
+      renderQuiz();
+      app.querySelector(".feedback").focus();
+    } else if (lastQuestion) {
+      finishQuiz(session);
+    } else {
+      session.index++;
+      session.selected = null;
+      saveState();
+      renderQuiz();
+      window.scrollTo(0, 0);
+      focusHeading();
+    }
+  });
+}
+
+function finishQuiz(session) {
+  const record = { key: session.key, category: session.category, answers: session.answers, finished: Date.now() };
+  state.history.unshift(record);
+  state.session = null;
+  saveState();
+  navigate(`results/${record.key}`);
+}
+
+function renderResults(record) {
+  const correct = record.answers.filter(isCorrect).length;
+  const incorrect = record.answers.filter((answer) => !isCorrect(answer));
+  const total = record.answers.length;
+  const review = incorrect.map((answer) => {
+    const question = questionsById.get(answer.id);
+    return `<details class="review-record">
+      <summary><bdi>${number(question.id)}.</bdi> ${escapeText(question.prompt)}</summary>
+      <div class="record-body">
+        ${signImage(question, true)}
+        <p><strong class="wrong-text">إجابتك:</strong> ${escapeText(question.choices[answer.guess])}</p>
+        <p><strong class="correct-text">الإجابة الصحيحة:</strong> ${escapeText(question.choices[question.correct])}</p>
+      </div>
+    </details>`;
+  }).join("");
+  app.innerHTML = `
+    <section class="screen">
+      <div class="panel results">
+        <h1>نتيجة الاختبار</h1>
+        <p>أجبت بشكل صحيح عن ${number(correct)} من ${number(total)} سؤالًا.</p>
+        <div class="stats-grid">
+          <div class="stat"><b>${number(Math.round(correct / total * 100))}٪</b><span>النتيجة</span></div>
+          <div class="stat"><b>${number(correct)}</b><span>إجابات صحيحة</span></div>
+          <div class="stat"><b>${number(incorrect.length)}</b><span>إجابات خاطئة</span></div>
+        </div>
+        <div class="actions">
+          <a class="button button-primary" href="#home">العودة إلى التدريب</a>
+          ${incorrect.length ? '<button class="button button-secondary" id="retry-missed" type="button">أعد الأسئلة الخاطئة</button>' : ""}
+        </div>
+      </div>
+      ${incorrect.length ? `<section class="review"><h2>راجع إجاباتك الخاطئة</h2><div class="record-list">${review}</div></section>` : ""}
+    </section>`;
+  app.querySelector("#retry-missed")?.addEventListener("click", () => {
+    startQuiz(shuffled(incorrect.map((answer) => questionsById.get(answer.id))), "review");
+  });
+}
+
+function renderHistory() {
+  const entries = state.history.map((record) => {
+    const date = new Date(record.finished);
+    const label = categories[record.category]?.label ?? "مراجعة الأخطاء";
+    return `<article class="record">
+      <div>
+        <strong>${label} · ${number(record.answers.filter(isCorrect).length)} من ${number(record.answers.length)}</strong>
+        <time datetime="${date.toISOString()}">${dateFormat.format(date)}</time>
+      </div>
+      <a class="button button-secondary" href="#results/${escapeText(record.key)}">عرض النتيجة</a>
+    </article>`;
+  }).join("");
+  app.innerHTML = `
+    <section class="screen">
+      <div class="screen-heading"><h1>سجلّ التدريب</h1><p>نتائج الاختبارات المكتملة على هذا المتصفّح.</p></div>
+      ${entries ? `<div class="record-list">${entries}</div>` : `<div class="panel empty-state">
+        <p>ستظهر نتيجتك هنا بعد إكمال أول اختبار.</p>
+        <a class="button button-primary" href="#home">ابدأ التدريب</a>
+      </div>`}
+    </section>`;
+}
+
+function normalizeSearch(query) {
+  return query.toLowerCase().normalize("NFC")
+    .replace(/[\u064b-\u065f\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/[٠-٩]/g, (digit) => "٠١٢٣٤٥٦٧٨٩".indexOf(digit))
+    .replace(/[۰-۹]/g, (digit) => "۰۱۲۳۴۵۶۷۸۹".indexOf(digit))
+    .trim();
+}
+
+const searchIndex = new Map(questionBank.map((question) => [
+  question.id, normalizeSearch([question.id, question.prompt, ...question.choices].join(" ")),
+]));
+
+function renderBank() {
+  app.innerHTML = `
+    <section class="screen">
+      <div class="screen-heading"><h1>بنك الأسئلة</h1><p>افتح أي سؤال لعرض الخيارات والإجابة الصحيحة.</p></div>
+      <label class="bank-search">ابحث في بنك الأسئلة
+        <input id="bank-query" type="search" placeholder="رقم السؤال أو كلمة من نصّه">
+      </label>
+      <div class="bank-filters" role="group" aria-label="نوع الأسئلة">
+        ${Object.entries(categories).map(([key, category]) => `<button
+          class="button button-secondary" type="button" data-filter="${key}"
+          aria-pressed="${bankFilter.category === key}">${category.label}</button>`).join("")}
+      </div>
+      <p class="bank-info" id="bank-count" role="status"></p>
+      <div class="bank-list" id="bank-list"></div>
+      <div class="pagination" id="bank-pagination">
+        <button class="button button-secondary" type="button" id="previous-bank-page">الصفحة السابقة</button>
+        <span id="bank-page"></span>
+        <button class="button button-secondary" type="button" id="next-bank-page">الصفحة التالية</button>
+      </div>
+    </section>`;
+  const query = app.querySelector("#bank-query");
+  query.value = bankFilter.query;
+  query.addEventListener("input", () => {
+    bankFilter.query = query.value;
+    bankFilter.page = 0;
+    updateBank();
+  });
+  const filters = app.querySelectorAll("[data-filter]");
+  for (const filter of filters) {
+    filter.addEventListener("click", () => {
+      bankFilter.category = filter.dataset.filter;
+      bankFilter.page = 0;
+      for (const control of filters) control.setAttribute("aria-pressed", String(control === filter));
+      updateBank();
+    });
+  }
+  for (const [control, step] of [["#next-bank-page", 1], ["#previous-bank-page", -1]]) {
+    app.querySelector(control).addEventListener("click", () => {
+      bankFilter.page += step;
+      updateBank();
+      app.querySelector(".bank-list summary")?.focus();
+    });
+  }
+  updateBank();
+}
+
+function updateBank() {
+  const query = normalizeSearch(bankFilter.query);
+  const pool = categories[bankFilter.category].questions;
+  const filtered = query ? pool.filter((question) =>
+    /^\d+$/.test(query) ? String(question.id) === query : searchIndex.get(question.id).includes(query)) : pool;
+  const page = bankFilter.page;
+  const pageCount = Math.ceil(filtered.length / bankPageSize);
+  const visible = filtered.slice(page * bankPageSize, (page + 1) * bankPageSize);
+  app.querySelector("#bank-count").textContent = `${number(filtered.length)} سؤالًا`;
+  app.querySelector("#bank-list").innerHTML = visible.length ? visible.map((question) => `
+    <details class="bank-record">
+      <summary><bdi>${number(question.id)}.</bdi> ${escapeText(question.prompt)}</summary>
+      <div class="record-body">
+        ${signImage(question, true)}
+        <ol>${question.choices.map((choice, index) => `
+          <li ${index === question.correct ? 'class="correct-text"' : ""}>
+            ${escapeText(choice)}${index === question.correct ? ' <strong>✓ الإجابة الصحيحة</strong>' : ""}
+          </li>`).join("")}</ol>
+      </div>
+    </details>`).join("") : '<div class="panel empty-state">لا توجد أسئلة مطابقة.</div>';
+  app.querySelector("#bank-pagination").hidden = pageCount < 2;
+  app.querySelector("#bank-page").textContent = `${number(page + 1)} من ${number(pageCount)}`;
+  app.querySelector("#previous-bank-page").disabled = page <= 0;
+  app.querySelector("#next-bank-page").disabled = page + 1 >= pageCount;
+}
+
+window.addEventListener("hashchange", () => render());
+render(false);
