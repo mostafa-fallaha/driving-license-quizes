@@ -21,6 +21,8 @@ const storageKey = "darb-driving-quiz-v1";
 const bankPageSize = 18;
 const bankFilter = { category: "all", query: "", page: 0 };
 const practicalFilter = { category: "all", query: "" };
+let practicalMode = "browse";
+let practicalPosition = 0;
 const practicalCategories = {
   all: "كل المواضيع",
   equipment: "السيارة ومعدّاتها",
@@ -470,41 +472,88 @@ function normalizeSearch(query) {
 function renderPractical() {
   app.innerHTML = `
     <section class="screen practical-screen">
-      <div class="panel practical-header">
-        <div>
+      <header class="practical-header">
+        <div class="practical-intro">
           <p class="practical-kicker">الامتحان العملي</p>
           <h1>دلني و خبرني</h1>
-          <p>تدرّب على أسئلة الفاحص وشوف وين موجودة الأجزاء بالسيارة.</p>
-        </div>
-        <img src="assets/practical/dashboard-gauges.webp" width="1536" height="1024" alt="">
-      </div>
-      <label class="bank-search practical-search">ابحث بالأسئلة والأجوبة
-        <input id="practical-query" type="search" placeholder="مثلاً فرام، ضوّ البطّارية، أو إطارات">
-      </label>
-      <div class="bank-filters" role="group" aria-label="مواضيع الامتحان العملي">
-        ${Object.entries(practicalCategories).map(([key, label]) => `<button
-          class="button button-secondary" type="button" data-practical-filter="${key}"
-          aria-pressed="${practicalFilter.category === key}">${label}</button>`).join("")}
-      </div>
-      <p class="bank-info" id="practical-count" role="status"></p>
-      <p class="panel empty-state" id="practical-empty" hidden>ما في أسئلة مطابقة للبحث.</p>
-      ${practicalTopics.map(({ title, category, questions }) => `
-        <section class="practical-topic" data-practical-topic="${category}">
-          <h2>${escapeText(title)}</h2>
-          <div class="bank-list">
-            ${questions.map(({ prompt, answer }) => `
-              <details class="bank-record practical-question">
-                <summary>${escapeText(prompt)}</summary>
-                <div class="record-body practical-answer">${answer}</div>
-              </details>`).join("")}
+          <p>راجع أسئلة الفاحص بالصور، أو جرّب تجاوب قبل ما تشوف الجواب.</p>
+          <div class="practical-modes" role="group" aria-label="طريقة المراجعة">
+            <button type="button" data-practical-mode="browse" aria-controls="practical-list"
+              aria-pressed="${practicalMode === "browse"}">الأسئلة والأجوبة</button>
+            <button type="button" data-practical-mode="cards" aria-controls="practical-deck"
+              aria-pressed="${practicalMode === "cards"}">بطاقات المراجعة</button>
           </div>
-        </section>`).join("")}
+        </div>
+        <div class="practical-art" aria-hidden="true">
+          <img src="assets/practical/dashboard-gauges.webp" width="1536" height="1024" alt="">
+          <img src="assets/practical/front-headlight.webp" width="1536" height="1024" alt="">
+        </div>
+      </header>
+      <div class="practical-layout">
+        <aside class="panel practical-tools" aria-label="تصفية الأسئلة">
+          <label class="bank-search practical-search">ابحث بالأسئلة والأجوبة
+            <input id="practical-query" type="search" placeholder="مثلاً فرام أو إطارات">
+          </label>
+          <div class="practical-filters" role="group" aria-label="مواضيع الامتحان العملي">
+            ${Object.entries(practicalCategories).map(([key, label]) => `<button
+              class="button button-secondary" type="button" data-practical-filter="${key}"
+              aria-pressed="${practicalFilter.category === key}">${label}</button>`).join("")}
+          </div>
+        </aside>
+        <div class="practical-content">
+          <p class="bank-info" id="practical-count" role="status"></p>
+          <p class="panel empty-state" id="practical-empty" hidden>ما في أسئلة مطابقة للبحث.</p>
+          <div class="practical-list" id="practical-list">
+            ${practicalTopics.map(({ title, category, questions }) => `
+              <section class="panel practical-topic" data-practical-topic="${category}">
+                <h2>${escapeText(title)}</h2>
+                ${questions.map(({ prompt, answer }) => `
+                  <details class="practical-question">
+                    <summary>${escapeText(prompt)}</summary>
+                    <div class="record-body practical-answer">${answer}</div>
+                  </details>`).join("")}
+              </section>`).join("")}
+          </div>
+          <section class="practical-deck" id="practical-deck" aria-label="بطاقات المراجعة" hidden>
+            <div class="practical-deck-heading">
+              <p id="practical-card-topic"></p>
+              <p id="practical-card-position" role="status"></p>
+            </div>
+            <progress class="meter practical-meter" id="practical-card-progress" aria-label="الموقع بين البطاقات"></progress>
+            <article class="panel practical-card" id="practical-card">
+              <div class="practical-card-face" id="practical-card-front">
+                <h2 id="practical-card-prompt" tabindex="-1"></h2>
+              </div>
+              <div class="record-body practical-answer" id="practical-card-answer" hidden></div>
+            </article>
+            <div class="practical-card-nav" role="group" aria-label="التحكّم بالبطاقات">
+              <button class="button button-secondary" id="practical-previous" type="button">السابقة</button>
+              <button class="button button-primary" id="practical-reveal" type="button"
+                aria-expanded="false" aria-controls="practical-card-answer">اعرض الجواب</button>
+              <button class="button button-secondary" id="practical-next" type="button">التالية</button>
+            </div>
+          </section>
+        </div>
+      </div>
     </section>`;
 
   const search = app.querySelector("#practical-query");
   const count = app.querySelector("#practical-count");
   const empty = app.querySelector("#practical-empty");
+  const list = app.querySelector("#practical-list");
+  const deck = app.querySelector("#practical-deck");
+  const cardTopic = app.querySelector("#practical-card-topic");
+  const cardPosition = app.querySelector("#practical-card-position");
+  const cardProgress = app.querySelector("#practical-card-progress");
+  const card = app.querySelector("#practical-card");
+  const cardFront = app.querySelector("#practical-card-front");
+  const cardPrompt = app.querySelector("#practical-card-prompt");
+  const cardAnswer = app.querySelector("#practical-card-answer");
+  const reveal = app.querySelector("#practical-reveal");
+  const previous = app.querySelector("#practical-previous");
+  const next = app.querySelector("#practical-next");
   const filters = app.querySelectorAll("[data-practical-filter]");
+  const modes = app.querySelectorAll("[data-practical-mode]");
   const topics = Array.from(app.querySelectorAll("[data-practical-topic]"), (section) => {
     const title = section.querySelector("h2").textContent;
     return {
@@ -512,40 +561,138 @@ function renderPractical() {
       category: section.dataset.practicalTopic,
       questions: Array.from(section.querySelectorAll("details"), (details) => ({
         details,
+        title,
+        prompt: details.querySelector("summary").textContent,
+        answer: details.querySelector(".practical-answer").innerHTML,
         index: normalizeSearch(`${title} ${details.textContent}`),
       })),
     };
   });
+  let matchingQuestions = [];
+  let cardFlip;
+
+  function showAnswer(visible) {
+    cardFront.hidden = visible;
+    cardAnswer.hidden = !visible;
+    reveal.textContent = visible ? "ارجع للسؤال" : "اعرض الجواب";
+    reveal.setAttribute("aria-expanded", String(visible));
+    if (visible && !cardAnswer.hasChildNodes()) cardAnswer.innerHTML = matchingQuestions[practicalPosition].answer;
+  }
+
+  function cancelCardFlip() {
+    cardFlip?.cancel();
+    cardFlip = null;
+  }
+
+  function animateCard(from, to, duration, easing) {
+    return card.animate([from, to].map((angle) => ({
+      transform: `perspective(1100px) rotateY(${angle}deg)`,
+    })), { duration, easing, fill: "both" });
+  }
+
+  function flipCard() {
+    if (cardFlip) return;
+    const visible = cardAnswer.hidden;
+    if (typeof card.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      showAnswer(visible);
+      return;
+    }
+
+    const edge = visible ? -90 : 90;
+    const turn = animateCard(0, edge, 170, "ease-in");
+    cardFlip = turn;
+    turn.onfinish = () => {
+      if (cardFlip !== turn || !card.isConnected) return;
+      // Swap faces with the card edge-on so tall answers can use their natural height.
+      showAnswer(visible);
+      turn.cancel();
+      const settle = animateCard(-edge, 0, 210, "ease-out");
+      cardFlip = settle;
+      settle.onfinish = () => {
+        if (cardFlip === settle) cancelCardFlip();
+      };
+    };
+  }
+
+  function showCard() {
+    cancelCardFlip();
+    const total = matchingQuestions.length;
+    const { title, prompt } = matchingQuestions[practicalPosition];
+    cardTopic.textContent = title;
+    cardPrompt.textContent = prompt;
+    cardPosition.textContent = `بطاقة ${number(practicalPosition + 1)} من ${number(total)}`;
+    cardProgress.max = total;
+    cardProgress.value = practicalPosition + 1;
+    cardAnswer.textContent = "";
+    showAnswer(false);
+    previous.disabled = practicalPosition === 0;
+    next.disabled = total === 1;
+    next.textContent = practicalPosition === total - 1 && total > 1 ? "من الأوّل" : "التالية";
+  }
+
+  function showMode() {
+    const cards = practicalMode === "cards";
+    const hasMatches = matchingQuestions.length > 0;
+    list.hidden = cards || !hasMatches;
+    deck.hidden = !cards || !hasMatches;
+    count.hidden = cards && hasMatches;
+    empty.hidden = hasMatches;
+    if (!deck.hidden) showCard();
+    else cancelCardFlip();
+  }
 
   function updatePractical() {
     const terms = normalizeSearch(practicalFilter.query).split(/\s+/).filter(Boolean);
-    let visible = 0;
+    matchingQuestions = [];
     for (const { section, category, questions } of topics) {
       const matchingCategory = practicalFilter.category === "all" || practicalFilter.category === category;
-      let topicCount = 0;
-      for (const { details, index } of questions) {
-        details.hidden = !matchingCategory || !terms.every((term) => index.includes(term));
-        if (!details.hidden) topicCount++;
+      const before = matchingQuestions.length;
+      for (const question of questions) {
+        question.details.hidden = !matchingCategory || !terms.every((term) => question.index.includes(term));
+        if (!question.details.hidden) matchingQuestions.push(question);
       }
-      section.hidden = topicCount === 0;
-      visible += topicCount;
+      section.hidden = matchingQuestions.length === before;
     }
-    count.textContent = visible === 1 ? "سؤال واحد" : `${number(visible)} سؤالًا`;
-    empty.hidden = visible > 0;
+    const total = matchingQuestions.length;
+    if (practicalPosition >= total) practicalPosition = 0;
+    count.textContent = total === 1 ? "سؤال واحد" : `${number(total)} سؤالًا`;
+    showMode();
   }
 
   search.value = practicalFilter.query;
   search.addEventListener("input", () => {
     practicalFilter.query = search.value;
+    practicalPosition = 0;
     updatePractical();
   });
   for (const filter of filters) {
     filter.addEventListener("click", () => {
+      if (practicalFilter.category === filter.dataset.practicalFilter) return;
       practicalFilter.category = filter.dataset.practicalFilter;
+      practicalPosition = 0;
       for (const control of filters) control.setAttribute("aria-pressed", String(control === filter));
       updatePractical();
     });
   }
+  for (const mode of modes) {
+    mode.addEventListener("click", () => {
+      if (practicalMode === mode.dataset.practicalMode) return;
+      practicalMode = mode.dataset.practicalMode;
+      for (const control of modes) control.setAttribute("aria-pressed", String(control === mode));
+      showMode();
+    });
+  }
+  reveal.addEventListener("click", flipCard);
+  previous.addEventListener("click", () => {
+    practicalPosition--;
+    showCard();
+    cardPrompt.focus();
+  });
+  next.addEventListener("click", () => {
+    practicalPosition = (practicalPosition + 1) % matchingQuestions.length;
+    showCard();
+    cardPrompt.focus();
+  });
   updatePractical();
 }
 
