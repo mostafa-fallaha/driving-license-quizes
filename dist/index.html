@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="تدرّب على ٢٩١ سؤالًا من امتحان السواقة النظري في لبنان، مع إشارات السير المصوّرة ومراجعة الإجابات.">
+  <meta name="description" content="تدرّب على امتحان السواقة في لبنان مع أسئلة النظري المصوّرة وقسم دلني و خبرني للامتحان العملي.">
   <meta name="theme-color" content="#f5f6ef">
   <title>درب | امتحان السواقة في لبنان</title>
   <link rel="stylesheet" href="styles.css">
   <script src="assets/questions.js" defer></script>
+  <script src="assets/practical.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -20,14 +21,15 @@
       <nav class="navigation" aria-label="التنقّل الرئيسي">
         <a href="#home" data-nav="home">التدريب</a>
         <a href="#bank" data-nav="bank">بنك الأسئلة</a>
+        <a href="#practical" data-nav="practical">دلني و خبرني</a>
         <a href="#history" data-nav="history">سجلّ التدريب</a>
       </nav>
     </div>
   </header>
   <main class="shell main-content" id="app"></main>
   <footer class="site-footer shell">
-    <span>درب · تدريب على امتحان السواقة النظري</span>
-    <span>مصدر الأسئلة والصور: <a href="https://sou2lb.com" lang="en" dir="ltr">sou2lb.com</a></span>
+    <span>درب · تدريب على امتحان السواقة في لبنان</span>
+    <span>مصدر أسئلة وصور الامتحان النظري <a href="https://sou2lb.com" lang="en" dir="ltr">sou2lb.com</a></span>
   </footer>
   <noscript><p class="shell">يحتاج الاختبار إلى تفعيل JavaScript في المتصفّح.</p></noscript>
 
@@ -45,6 +47,13 @@
         </div>
         <button class="text-button hero-resume" id="resume-exam" type="button" hidden>تابع الامتحان التجريبي</button>
       </div>
+    </section>
+    <section class="panel practical-callout" aria-labelledby="practical-callout-title">
+      <div>
+        <h2 id="practical-callout-title">دلني و خبرني</h2>
+        <p>أسئلة للامتحان العملي مع أجوبة وصور توضيحيّة.</p>
+      </div>
+      <a class="button button-secondary" href="#practical">تدرّب للامتحان العملي</a>
     </section>
     <div class="home-grid">
       <section class="panel setup-panel" id="setup" aria-labelledby="setup-title">

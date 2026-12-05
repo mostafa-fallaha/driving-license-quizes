@@ -20,6 +20,14 @@ const mockExam = { label: "امتحان تجريبي", total: 30, passMark: 24, 
 const storageKey = "darb-driving-quiz-v1";
 const bankPageSize = 18;
 const bankFilter = { category: "all", query: "", page: 0 };
+const practicalFilter = { category: "all", query: "" };
+const practicalCategories = {
+  all: "كل المواضيع",
+  equipment: "السيارة ومعدّاتها",
+  controls: "الأضوية والتحكّم",
+  emergencies: "الأعطال والطوارئ",
+  road: "السير والأمان",
+};
 const state = loadState();
 let examTimerId;
 
@@ -100,6 +108,8 @@ function render(shouldFocus = true) {
     active = "home";
   } else if (route === "bank") {
     renderBank();
+  } else if (route === "practical") {
+    renderPractical();
   } else if (route === "history") {
     renderHistory();
   } else if (route === "results" && state.history.some((record) => record.key === id)) {
@@ -455,6 +465,88 @@ function normalizeSearch(query) {
     .replace(/[٠-٩]/g, (digit) => "٠١٢٣٤٥٦٧٨٩".indexOf(digit))
     .replace(/[۰-۹]/g, (digit) => "۰۱۲۳۴۵۶۷۸۹".indexOf(digit))
     .trim();
+}
+
+function renderPractical() {
+  app.innerHTML = `
+    <section class="screen practical-screen">
+      <div class="panel practical-header">
+        <div>
+          <p class="practical-kicker">الامتحان العملي</p>
+          <h1>دلني و خبرني</h1>
+          <p>تدرّب على أسئلة الفاحص وشوف وين موجودة الأجزاء بالسيارة.</p>
+        </div>
+        <img src="assets/practical/dashboard-gauges.webp" width="1536" height="1024" alt="">
+      </div>
+      <label class="bank-search practical-search">ابحث بالأسئلة والأجوبة
+        <input id="practical-query" type="search" placeholder="مثلاً فرام، ضوّ البطّارية، أو إطارات">
+      </label>
+      <div class="bank-filters" role="group" aria-label="مواضيع الامتحان العملي">
+        ${Object.entries(practicalCategories).map(([key, label]) => `<button
+          class="button button-secondary" type="button" data-practical-filter="${key}"
+          aria-pressed="${practicalFilter.category === key}">${label}</button>`).join("")}
+      </div>
+      <p class="bank-info" id="practical-count" role="status"></p>
+      <p class="panel empty-state" id="practical-empty" hidden>ما في أسئلة مطابقة للبحث.</p>
+      ${practicalTopics.map(({ title, category, questions }) => `
+        <section class="practical-topic" data-practical-topic="${category}">
+          <h2>${escapeText(title)}</h2>
+          <div class="bank-list">
+            ${questions.map(({ prompt, answer }) => `
+              <details class="bank-record practical-question">
+                <summary>${escapeText(prompt)}</summary>
+                <div class="record-body practical-answer">${answer}</div>
+              </details>`).join("")}
+          </div>
+        </section>`).join("")}
+    </section>`;
+
+  const search = app.querySelector("#practical-query");
+  const count = app.querySelector("#practical-count");
+  const empty = app.querySelector("#practical-empty");
+  const filters = app.querySelectorAll("[data-practical-filter]");
+  const topics = Array.from(app.querySelectorAll("[data-practical-topic]"), (section) => {
+    const title = section.querySelector("h2").textContent;
+    return {
+      section,
+      category: section.dataset.practicalTopic,
+      questions: Array.from(section.querySelectorAll("details"), (details) => ({
+        details,
+        index: normalizeSearch(`${title} ${details.textContent}`),
+      })),
+    };
+  });
+
+  function updatePractical() {
+    const terms = normalizeSearch(practicalFilter.query).split(/\s+/).filter(Boolean);
+    let visible = 0;
+    for (const { section, category, questions } of topics) {
+      const matchingCategory = practicalFilter.category === "all" || practicalFilter.category === category;
+      let topicCount = 0;
+      for (const { details, index } of questions) {
+        details.hidden = !matchingCategory || !terms.every((term) => index.includes(term));
+        if (!details.hidden) topicCount++;
+      }
+      section.hidden = topicCount === 0;
+      visible += topicCount;
+    }
+    count.textContent = visible === 1 ? "سؤال واحد" : `${number(visible)} سؤالًا`;
+    empty.hidden = visible > 0;
+  }
+
+  search.value = practicalFilter.query;
+  search.addEventListener("input", () => {
+    practicalFilter.query = search.value;
+    updatePractical();
+  });
+  for (const filter of filters) {
+    filter.addEventListener("click", () => {
+      practicalFilter.category = filter.dataset.practicalFilter;
+      for (const control of filters) control.setAttribute("aria-pressed", String(control === filter));
+      updatePractical();
+    });
+  }
+  updatePractical();
 }
 
 const searchIndex = new Map(questionBank.map((question) => [
