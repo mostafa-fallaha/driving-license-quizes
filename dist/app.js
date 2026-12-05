@@ -2,6 +2,7 @@
 
 const app = document.querySelector("#app");
 const numberFormat = new Intl.NumberFormat("ar-LB-u-nu-arab");
+const timerNumberFormat = new Intl.NumberFormat("ar-LB-u-nu-arab", { minimumIntegerDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat("ar-LB-u-nu-arab", {
   dateStyle: "medium",
   timeStyle: "short",
@@ -15,11 +16,12 @@ const categories = {
 };
 const letters = ["أ", "ب", "ج"];
 const lengths = [10, 20, 30, "all"];
-const mockExam = { label: "امتحان تجريبي", total: 30, passMark: 24 };
+const mockExam = { label: "امتحان تجريبي", total: 30, passMark: 24, duration: 15 * 60 * 1000 };
 const storageKey = "darb-driving-quiz-v1";
 const bankPageSize = 18;
 const bankFilter = { category: "all", query: "", page: 0 };
 const state = loadState();
+let examTimerId;
 
 function escapeText(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
@@ -56,7 +58,8 @@ function loadState() {
     if (Array.isArray(saved.history)) {
       blank.history = saved.history.filter((record) => record && typeof record.key === "string" &&
         Number.isFinite(record.finished) && Math.abs(record.finished) <= 8.64e15 && Array.isArray(record.answers) &&
-        record.answers.length && record.answers.every(validAnswer));
+        (record.answers.length || (record.category === "exam" && record.timedOut === true)) &&
+        record.answers.every(validAnswer));
     }
     if (Object.hasOwn(categories, saved.preferences?.category)) {
       blank.preferences.category = saved.preferences.category;
@@ -83,6 +86,11 @@ function navigate(route) {
 
 function render(shouldFocus = true) {
   const [route, id] = location.hash.slice(1).split("/");
+  const expired = expireExam();
+  if (route === "exam" && expired) {
+    navigate(`results/${expired.key}`);
+    return;
+  }
   let active = route;
   if (route === "quiz" && state.session) {
     renderQuiz();
@@ -200,14 +208,50 @@ function startQuiz(questions, category) {
     selected: null,
   };
   const isExam = category === "exam";
-  if (isExam) state.exam = session;
-  else state.session = session;
+  if (isExam) {
+    session.deadline = Date.now() + mockExam.duration;
+    state.exam = session;
+    startExamTimer();
+  } else {
+    state.session = session;
+  }
   saveState();
   navigate(isExam ? "exam" : "quiz");
 }
 
 function startMockExam() {
+  expireExam();
   startQuiz(shuffled(questionBank).slice(0, mockExam.total), "exam");
+}
+
+function examTimeRemaining(deadline) {
+  const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  return `${timerNumberFormat.format(Math.floor(seconds / 60))}:${timerNumberFormat.format(seconds % 60)}`;
+}
+
+function startExamTimer() {
+  clearInterval(examTimerId);
+  examTimerId = setInterval(updateExamTimer, 1000);
+}
+
+function expireExam() {
+  const session = state.exam;
+  if (!session || Date.now() < session.deadline) return null;
+  if (session.selected !== null) {
+    session.answers.push({ id: session.ids[session.index], guess: session.selected });
+  }
+  return saveResult(session, true);
+}
+
+function updateExamTimer() {
+  const expired = expireExam();
+  if (expired) {
+    if (location.hash === "#exam") navigate(`results/${expired.key}`);
+    else if (["", "#home", "#history"].includes(location.hash)) render(false);
+    return;
+  }
+  const timer = app.querySelector("#exam-timer");
+  if (timer && state.exam) timer.textContent = examTimeRemaining(state.exam.deadline);
 }
 
 function signImage(question, isLazy = false) {
@@ -252,6 +296,9 @@ function renderQuiz(isExam = false) {
     <section class="screen">
       <div class="quiz-toolbar">
         <strong>السؤال ${number(position)} من ${number(total)}</strong>
+        ${isExam ? `<span class="exam-clock">الوقت المتبقي
+          <bdi dir="ltr" id="exam-timer" role="timer" aria-label="الوقت المتبقي">${examTimeRemaining(session.deadline)}</bdi>
+        </span>` : ""}
         <a class="text-button" href="#home">حفظ وخروج</a>
       </div>
       <progress class="meter" aria-label="الأسئلة المجاب عنها" value="${session.answers.length}" max="${total}"></progress>
@@ -272,8 +319,14 @@ function renderQuiz(isExam = false) {
 
   const continueButton = app.querySelector("#quiz-continue");
   const answers = app.querySelectorAll(".answer");
+  const canAnswer = () => {
+    if (!isExam) return true;
+    updateExamTimer();
+    return session === state.exam;
+  };
   for (const control of answers) {
     control.addEventListener("click", () => {
+      if (!canAnswer()) return;
       session.selected = Number(control.dataset.choice);
       for (const option of answers) option.setAttribute("aria-pressed", String(option === control));
       continueButton.disabled = false;
@@ -281,6 +334,7 @@ function renderQuiz(isExam = false) {
     });
   }
   continueButton.addEventListener("click", () => {
+    if (!canAnswer()) return;
     if (!mark) {
       if (session.selected === null) return;
       session.answers.push({ id, guess: session.selected });
@@ -292,7 +346,8 @@ function renderQuiz(isExam = false) {
       }
     }
     if (lastQuestion) {
-      finishQuiz(session);
+      const record = saveResult(session);
+      navigate(`results/${record.key}`);
     } else {
       session.index++;
       session.selected = null;
@@ -304,20 +359,30 @@ function renderQuiz(isExam = false) {
   });
 }
 
-function finishQuiz(session) {
-  const record = { key: session.key, category: session.category, answers: session.answers, finished: Date.now() };
+function saveResult(session, timedOut = false) {
+  const record = {
+    key: session.key,
+    category: session.category,
+    answers: session.answers,
+    finished: timedOut ? session.deadline : Date.now(),
+    timedOut,
+  };
   state.history.unshift(record);
-  if (session.category === "exam") state.exam = null;
-  else state.session = null;
+  if (session.category === "exam") {
+    clearInterval(examTimerId);
+    state.exam = null;
+  } else {
+    state.session = null;
+  }
   saveState();
-  navigate(`results/${record.key}`);
+  return record;
 }
 
 function renderResults(record) {
   const correct = record.answers.filter(isCorrect).length;
   const incorrect = record.answers.filter((answer) => !isCorrect(answer));
-  const total = record.answers.length;
   const isExam = record.category === "exam";
+  const total = isExam ? mockExam.total : record.answers.length;
   const passed = correct >= mockExam.passMark;
   const review = incorrect.map((answer) => {
     const question = questionsById.get(answer.id);
@@ -335,6 +400,7 @@ function renderResults(record) {
       <div class="panel results">
         <h1>${isExam ? "نتيجة الامتحان التجريبي" : "نتيجة الاختبار"}</h1>
         <p>أجبت بشكل صحيح عن ${number(correct)} من ${number(total)} سؤالًا.</p>
+        ${isExam && record.timedOut === true ? `<p>انتهى الوقت، وتم تسليم الامتحان تلقائيًا. الأسئلة بلا إجابة: ${number(total - record.answers.length)}.</p>` : ""}
         ${isExam ? `<div class="exam-outcome ${passed ? "exam-passed" : "exam-failed"}">
           <strong>${passed ? "ناجح" : "راسب"}</strong>
           <p>الحد الأدنى للنجاح ${number(mockExam.passMark)} من ${number(mockExam.total)}.</p>
@@ -361,10 +427,12 @@ function renderResults(record) {
 function renderHistory() {
   const entries = state.history.map((record) => {
     const date = new Date(record.finished);
-    const label = record.category === "exam" ? mockExam.label : categories[record.category]?.label ?? "مراجعة الأخطاء";
+    const isExam = record.category === "exam";
+    const label = isExam ? mockExam.label : categories[record.category]?.label ?? "مراجعة الأخطاء";
+    const total = isExam ? mockExam.total : record.answers.length;
     return `<article class="record">
       <div>
-        <strong>${label} · ${number(record.answers.filter(isCorrect).length)} من ${number(record.answers.length)}</strong>
+        <strong>${label} · ${number(record.answers.filter(isCorrect).length)} من ${number(total)}</strong>
         <time datetime="${date.toISOString()}">${dateFormat.format(date)}</time>
       </div>
       <a class="button button-secondary" href="#results/${escapeText(record.key)}">عرض النتيجة</a>
@@ -465,5 +533,13 @@ function updateBank() {
   app.querySelector("#next-bank-page").disabled = page + 1 >= pageCount;
 }
 
+if (state.exam) {
+  if (!Number.isFinite(state.exam.deadline)) {
+    state.exam.deadline = Date.now() + mockExam.duration;
+    saveState();
+  }
+  startExamTimer();
+}
+document.addEventListener("visibilitychange", updateExamTimer);
 window.addEventListener("hashchange", () => render());
 render(false);
